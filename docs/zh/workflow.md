@@ -269,6 +269,37 @@ npx fe-guard task defer C3 --reason "后端接口还没联调" --yes
 - 记录追加到 `.fe-guard/lessons.jsonl`；事件流仍是唯一权威来源。
 - `workflow.distill` 控制强制程度：`enforce`（默认）要求最近一次失败门禁之后必须有复盘才能交付；`warn` 允许交付但标记 `degraded`；`off` 关闭要求。
 
+## 有期限豁免：waivers
+
+存量超标文件用 `npx fe-guard baseline` 入账（只紧不松）；**确实无法立即拆分**的文件，可以登记有期限豁免：
+
+```json
+{
+  "version": 1,
+  "waivers": [
+    {
+      "id": "W1",
+      "ruleId": "metrics/file-lines",
+      "file": "src/views/InstancesView.vue",
+      "reason": "聚合视图，拆分依赖尚未抽出的共享表单组件，计划下个迭代处理",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "expiresAt": "2026-12-22",
+      "createdBy": "ai"
+    }
+  ]
+}
+```
+
+- **入口**：`task_gate` 的可选参数 `waivers: [{ file, reason, days? }]`；模型必须写清“为什么保留、计划何时拆”，`days` 默认 14、上限 30。
+- **只对确实超限的文件生效**：登记时按当前工作区实测行数，未超阈值直接拒绝，避免提前占位。
+- **不写 baseline**：命中豁免的违规状态是 `waived`，不会进入 ratchet；到期后自动恢复拦截。
+- **默认最小授权**：只允许 `metrics/file-lines`（`waivers.rules` 可改），报告与 `task_status` 始终列出豁免。
+- **人工可复核**：账本 `fe-guard.waivers.json` 随 PR 评审；`npx fe-guard waiver` 查看，`--prune` 清理过期，`--revoke <id>` 提前撤销。
+- **CI 审计**：`baseline --verify` 会因过期、无理由或不在白名单的豁免失败。
+
+豁免与 `baseline --widen` 的区别：`--widen` 修改欠债上限（永久，写 `widenLog`）；豁免有到期日，只影响当前时间窗，不属于账本。
+
 ## 效果统计：task stats
 
 ```bash
@@ -333,7 +364,7 @@ flowchart LR
 | --- | --- |
 | `AGENTS.md` 受管片段（常驻） | 约 591 token，上限 600，`init` 会校验 |
 | 单次工具返回 | 200–600 字节 JSON（最长的是门禁，含 blockers）；`ui_lookup` 通常不到 300 字节 |
-| `tools/list`（IDE 启动时拉一次） | 约 2.9 KB（8 个工具） |
+| `tools/list`（IDE 启动时拉一次） | 约 5 KB JSON（8 个工具；`task_gate` 含 waivers schema） |
 
 作为对照：同样流程写成自然语言规则通常要 800–1500 token 常驻，而且不可执行。这里把常驻成本压到 591 token，判断逻辑放进工具。
 

@@ -3,9 +3,11 @@ import path from 'node:path'
 import { loadConfig, resolveConfigFile, SUPPORTED_CHECKS } from '../config.js'
 import { applyProfile } from '../check-core.js'
 import { loadBaseline, parseKey } from '../baseline.js'
-import { loadLedgerLayout, summarizeBaseline } from '../baseline-packages.js'
+import { combineLedgers, loadLedgerLayout, summarizeBaseline } from '../baseline-packages.js'
 import { detectWorkspace, eslintConfigFor, tsconfigFor, hasVueFile } from '../workspace.js'
 import { run, walkSourceFiles } from '../utils.js'
+import { countLines } from '../metrics.js'
+import { resolveFor } from '../runners/metrics.js'
 
 const LABELS = {
   eslint: 'ESLint',
@@ -70,6 +72,9 @@ export async function doctorCommand({ root, configPath, profile, json }) {
 
   const empty = report.checks.filter((check) => check.status === 'covered' && check.covered === 0)
   report.emptyChecks = empty.map((check) => check.id)
+
+  const metricsCovered = report.checks.some((check) => check.id === 'metrics' && check.status === 'covered')
+  report.baselineGaps = baselineGaps({ root, config, workspace, enabled: metricsCovered })
 
   if (json) {
     console.log(JSON.stringify(report, null, 2))
@@ -142,9 +147,50 @@ function printDoctor(report) {
         `${baseline.entries} 条规则型（${baseline.rules} 条规则）+ ${baseline.ratchets} 条指标型`,
     )
   }
+  print.push('')
+  const gaps = report.baselineGaps
+  if (!gaps?.enabled) {
+    print.push('baseline 缺口（metrics）: 未启用，跳过')
+  } else if (gaps.count === 0) {
+    print.push('baseline 缺口（metrics）: 无')
+  } else {
+    print.push(`baseline 缺口（metrics）: ${gaps.count} 个文件超标但未入账 / 比账本更差`)
+    for (const item of gaps.items) {
+      const state = item.recorded === null ? '未入账' : `已入账 ${item.recorded}`
+      print.push(`  ${item.file}  ${item.lines} 行（阈值 ${item.threshold}，${state}）`)
+    }
+    print.push('  下一步: npx fe-guard baseline   # 存量补记；确认放宽用 --widen 并写理由')
+  }
   print.push('未列出的文件（如 .md / .json / .css）不会进入任何检查；检查只看各项目注明的文件类型与扫描目录。')
   print.push('下一步: 钩子用 `fe-guard check --staged --profile fast`，提交/合并前手动跑 `fe-guard check --full`。')
   console.log(print.join('\n'))
+}
+
+/** 账本缺口：当前超标但账本没有记录（或记录更小）的文件；只统计 metrics 覆盖的源文件。 */
+function baselineGaps({ root, config, workspace, enabled }) {
+  if (!enabled) return { enabled: false, count: 0, items: [] }
+  const metrics = config.checks.metrics
+  const layout = loadLedgerLayout({ root, config, workspace })
+  const baseline = layout.strategy === 'package' ? combineLedgers(layout.ledgers) : layout.ledgers[0].baseline
+  const ratchets = baseline.ratchets ?? {}
+
+  const items = []
+  for (const file of walkSourceFiles(root, { roots: metrics.roots, extensions: metrics.extensions })) {
+    let lines = 0
+    try {
+      lines = countLines(readFileSync(path.join(root, file), 'utf8'))
+    } catch {
+      continue
+    }
+    const threshold = resolveFor(file, metrics).maxFileLines
+    if (lines <= threshold) continue
+    const recorded = ratchets[`${file}::metrics/file-lines`]
+    if (recorded !== undefined && lines <= recorded) continue
+    items.push({ file, lines, threshold, recorded: recorded ?? null })
+  }
+  // 未入账的排前面（更容易被当成“新增”），同组按行数降序。
+  items.sort((a, b) => (a.recorded === null ? 0 : 1) - (b.recorded === null ? 0 : 1) || b.lines - a.lines)
+  return { enabled: true, count: items.length, items: items.slice(0, 5) }
 }
 
 /** 账本摘要：root 模式保持原有字段；package 模式逐本列出，最近变更时间读 git，读不到不编造。 */

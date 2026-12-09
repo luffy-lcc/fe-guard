@@ -233,8 +233,12 @@ npx fe-guard baseline --show --all # expand all when there are many files
 npx fe-guard baseline --verify    # compare against merge-base; widening not registered in the baseline fails outright
 npx fe-guard baseline --verify --base origin/main  # specify the base explicitly
 
-npx fe-guard doctor               # current profile, per-check coverage, skips, last durations, baseline size
-npx fe-guard doctor --profile fast --json # same content, machine-readable (includes emptyChecks)
+npx fe-guard doctor               # current profile, per-check coverage, skips, last durations, baseline size, ledger gaps
+npx fe-guard doctor --profile fast --json # same content, machine-readable (includes emptyChecks / baselineGaps)
+
+npx fe-guard waiver               # list time-boxed waivers: rule, file, expiry, reason
+npx fe-guard waiver --prune       # drop expired entries
+npx fe-guard waiver --revoke W1   # end a waiver early
 
 npx fe-guard check                # full check (default profile full; only new violations listed individually)
 npx fe-guard check --full         # explicitly run the full profile (equivalent to --profile full)

@@ -20,6 +20,7 @@ import { ToolError } from './errors.js'
 import { pendingAssumptions, taskGate } from './gate.js'
 import { appendLesson } from './lessons.js'
 import { runPreflight } from './preflight.js'
+import { loadWaivers, summarizeWaivers } from '../waivers.js'
 
 export { TOOL_DEFINITIONS, listTools, ToolError }
 
@@ -249,7 +250,7 @@ async function taskStatus({ root, config, args }) {
   assertKeys(args, [], 'task_status')
   const { state } = readContext(root)
   if (!state.taskId) {
-    return { active: false, hint: '没有进行中的任务，调用 task_start 开始。' }
+    return { active: false, hint: '没有进行中的任务，调用 task_start 开始。', waivers: waiverSummary(root, config) }
   }
 
   const level = stageLevel(config, 'verify')
@@ -310,7 +311,15 @@ async function taskStatus({ root, config, args }) {
     rejectedCalls: state.rejections,
     events: state.eventCount,
     report: config.report.path,
+    waivers: waiverSummary(root, config),
   }
+}
+
+/** 豁免摘要：任务状态里只给数量与最近到期，不把整本账塞回上下文。 */
+function waiverSummary(root, config) {
+  if (config.waivers?.enabled === false) return { enabled: false, total: 0, active: 0, expired: 0 }
+  const file = path.join(root, config.waivers?.path ?? 'fe-guard.waivers.json')
+  return { enabled: true, path: config.waivers?.path ?? 'fe-guard.waivers.json', ...summarizeWaivers(loadWaivers(file)) }
 }
 
 /**

@@ -5,6 +5,7 @@ import { checkCommand } from './commands/check.js'
 import { baselineCommand } from './commands/baseline.js'
 import { falsePositiveCommand } from './commands/feedback.js'
 import { doctorCommand } from './commands/doctor.js'
+import { waiverCommand } from './commands/waiver.js'
 import { taskCommand } from './commands/task.js'
 import { startMcpServer } from './mcp/server.js'
 import { TOOL_VERSION } from './version.js'
@@ -55,6 +56,11 @@ const HELP = `fe-guard ${VERSION} — 把前端规范变成可执行检查（多
         --migrate-packages  把根账本里属于各 workspace package 的条目拆到 <package>/<packageFile>
         --dry-run     只预览迁移计划，不写任何文件（只能与 --migrate-packages 一起用）
         --package     只在 --show / --verify / --trend 时选定一个 package（仅 baseline.strategy="package"）
+
+  fe-guard waiver [--prune | --revoke <id>] [--json] [--config <file>] [--root <dir>]
+      查看有期限豁免（文件行数等）：默认列出全部；过期条目已不再生效
+        --prune       删除已过期的豁免
+        --revoke      提前撤销指定豁免（用列表里的 id）
 
   fe-guard false-positive --file <文件> --rule <规则> --reason <原因> [--line <行>]
                           [--json] [--config <file>] [--root <dir>]
@@ -121,6 +127,11 @@ const COMMANDS = {
   'false-positive': {
     flags: ['--summary', '--list', '--suggest', '--json', '--root', '-C'],
     values: ['--file', '--rule', '--line', '--reason', '--config'],
+    positionals: 0,
+  },
+  waiver: {
+    flags: ['--prune', '--json', '--root', '-C'],
+    values: ['--revoke', '--config'],
     positionals: 0,
   },
   task: {
@@ -216,6 +227,15 @@ async function dispatch({ command, flags, values, positionals }) {
       configPath: values.config,
       profile: values.profile,
       json: flags.has('--json'),
+    })
+  }
+  if (command === 'waiver') {
+    return waiverCommand({
+      root,
+      configPath: values.config,
+      json: flags.has('--json'),
+      prune: flags.has('--prune'),
+      revoke: values.revoke,
     })
   }
   if (command === 'false-positive') {

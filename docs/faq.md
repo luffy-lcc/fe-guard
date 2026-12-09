@@ -20,6 +20,9 @@ That's auto-tightening: you fixed legacy violations, so `check` lowered the allo
 **I want to accept a batch of new debt**
 `npx fe-guard baseline --widen` — it lists every `(file, rule)` pair about to be widened, one by one. Don't use it routinely.
 
+**A file genuinely cannot be split right now, and I don't want to widen the ledger**
+Use a time-boxed waiver: pass `waivers: [{ file, reason, days }]` to `task_gate`, or edit `fe-guard.waivers.json` directly. A waiver never enters the baseline and blocks again on expiry; inspect with `npx fe-guard waiver`, clear expired ones with `--prune`, or end one early with `--revoke <id>`. The reason needs at least 10 characters; 14 days by default, 30 max. Details: [waivers](workflow.md#time-boxed-waivers).
+
 **How do I keep a baseline per package in a monorepo?**
 Set `"baseline": { "strategy": "package", "packageFile": "fe-guard.baseline.json" }`. Root-level files stay in `baseline.path`; each package gets `<package>/<packageFile>`. For an existing repo, preview with `npx fe-guard baseline --migrate-packages --dry-run`, apply with `--migrate-packages`, and commit the result; if `strategy` was still `root`, switch it to `package` afterwards. Root mode is the default and unchanged. Details: [monorepo: per-package ledgers](baseline.md).
 

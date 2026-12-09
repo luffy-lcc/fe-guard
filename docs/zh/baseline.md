@@ -77,6 +77,8 @@ src/utils/math.ts 原有违规：eqeqeq 1 条
 
 `diff-size` 是唯一**不参与 baseline** 的检查：大 diff 是「这次的事件」，不是历史欠债，入账等于把闸门永久关掉。它只看本次改动，`check` 不会把它写进账本。
 
+确实无法立即拆分的超限文件不要用 `--widen` 永久放宽，也不要不入账硬扛：登记一条有期限豁免（`metrics/file-lines`），它不进棘轮、到期自动恢复拦截，`baseline --verify` 会拒绝过期或没写理由的条目。见 [有期限豁免](workflow.md#有期限豁免waivers)。
+
 为什么不是记录到「第几行」？行号会因为格式化、插代码而漂移，会制造大量假失败；这里选择「同文件 + 同规则」的计数，用足够低的维护成本挡住绝大多数新增问题。代价写在[已知限制](limitations.md)里。
 
 ## monorepo：package 级账本

@@ -1,3 +1,4 @@
+import path from 'node:path'
 import {
   adapterOfRule,
   checkEnabled,
@@ -29,6 +30,7 @@ import {
 } from './baseline-packages.js'
 import { createTimings } from './timing.js'
 import { isNotExecutedRule, notExecuted } from './not-executed.js'
+import { activeWaivers, emptyWaivers, expiredWaivers, loadWaivers, matchWaiver, today } from './waivers.js'
 
 const TS_EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.vue']
 
@@ -205,6 +207,7 @@ export async function runCheckCore({ root, mode = 'full', config, configPath, pr
       exitCode: result.exitCode,
       baseline: result.baseline,
       baselineStatus: result.baselineStatus,
+      waivers: result.waivers,
       timings,
       staged: mode === 'staged' ? stagedInfo(cfg) : null,
       checkStatus: computeStatuses(cfg, timings, result.scopedViolations),
@@ -248,6 +251,79 @@ function writeInterruptedReport({ root, cfg, mode, scope, timings, workspace, pr
   writeReport(root, cfg, report)
 }
 
+/** 条数型 / 指标型 / 未执行型三类违规；指标型在棘轮之前先过一遍豁免账本。 */
+function partitionViolations({ root, cfg, scopedViolations }) {
+  const counted = scopedViolations.filter((violation) => typeof violation.value !== 'number' && !isExempt(violation))
+  const measured = scopedViolations.filter((violation) => typeof violation.value === 'number' && !isExempt(violation))
+  const exempt = scopedViolations.filter(isExempt)
+  return { counted, exempt, ...partitionWaivers({ root, cfg, measured }) }
+}
+
+/**
+ * 豁免在棘轮之前生效：命中豁免的违规不进 baseline，过期后自然回到“新增”。
+ * 返回 waived（本次被豁免的违规）、effective（剩余指标违规）和给报告用的汇总。
+ */
+function partitionWaivers({ root, cfg, measured }) {
+  const waiverConfig = cfg.waivers ?? {}
+  const waiverPath = waiverConfig.path ?? 'fe-guard.waivers.json'
+  const state = waiverConfig.enabled === false ? emptyWaivers() : loadWaivers(path.join(root, waiverPath))
+  const date = today()
+  const active = activeWaivers(state, date)
+  const expired = expiredWaivers(state, date)
+
+  const waived = []
+  const effective = []
+  for (const violation of measured) {
+    const hit = matchWaiver(active, violation)
+    if (hit) {
+      waived.push({ ...violation, waiver: { id: hit.id, expiresAt: hit.expiresAt, reason: hit.reason } })
+    } else {
+      effective.push(violation)
+    }
+  }
+
+  return {
+    waived,
+    effective,
+    waivers: {
+      path: waiverPath,
+      active: active.length,
+      expired: expired.length,
+      used: waived.map((violation) => ({
+        ruleId: violation.ruleId,
+        file: violation.file,
+        id: violation.waiver.id,
+        expiresAt: violation.waiver.expiresAt,
+        reason: violation.waiver.reason,
+      })),
+      expiredItems: expired.slice(0, 5).map(({ id, ruleId, file, expiresAt }) => ({ id, ruleId, file, expiresAt })),
+    },
+  }
+}
+
+/** 对比账本并给出本轮判定；nextEntries / nextRatchets 交给调用方决定是否写回。 */
+function judgeViolations({ counted, exempt, waived, effective, scopedEntries, scopedRatchets }) {
+  const countEval = evaluate(counted, scopedEntries.scoped)
+  const ratchetEval = evaluateRatchets(effective, scopedRatchets.scoped)
+  return {
+    evaluation: {
+      violations: [
+        ...countEval.violations,
+        ...ratchetEval.violations,
+        ...waived.map((violation) => ({ ...violation, status: 'waived' })),
+        ...exempt.map((violation) => ({ ...violation, status: 'new' })),
+      ],
+      tightened: [...countEval.tightened, ...ratchetEval.tightened],
+      removed: [...countEval.removed, ...ratchetEval.removed],
+      knownCount: countEval.knownCount + ratchetEval.knownCount,
+      newCount: countEval.newCount + ratchetEval.newCount + exempt.length,
+      waivedCount: waived.length,
+    },
+    nextEntries: { ...scopedEntries.rest, ...countEval.nextEntries },
+    nextRatchets: { ...scopedRatchets.rest, ...ratchetEval.nextRatchets },
+  }
+}
+
 /** 对比 baseline、写回收紧、计算退出码。把“计算”从主流程里拆出来，便于单独读和测。 */
 function evaluateRun({ root, cfg, scope, violations, workspace }) {
   const scopedViolations = scope
@@ -255,9 +331,7 @@ function evaluateRun({ root, cfg, scope, violations, workspace }) {
     : violations
 
   // 三种违规：条数型（eslint/ts/…）、值型（metrics）、豁免 baseline 的（diff-size/未执行）。
-  const counted = scopedViolations.filter((violation) => typeof violation.value !== 'number' && !isExempt(violation))
-  const measured = scopedViolations.filter((violation) => typeof violation.value === 'number' && !isExempt(violation))
-  const exempt = scopedViolations.filter(isExempt)
+  const { counted, exempt, waived, effective, waivers } = partitionViolations({ root, cfg, scopedViolations })
 
   const layout = loadLedgerLayout({ root, config: cfg, workspace })
   if (layout.strategy === 'package') assertNoStaleRootEntries(layout.ledgers)
@@ -271,22 +345,14 @@ function evaluateRun({ root, cfg, scope, violations, workspace }) {
 
   const scopedEntries = partitionEntries(baseline.entries, inScope)
   const scopedRatchets = partitionRatchets(baseline.ratchets, inScope)
-  const countEval = evaluate(counted, scopedEntries.scoped)
-  const ratchetEval = evaluateRatchets(measured, scopedRatchets.scoped)
-  const evaluation = {
-    violations: [
-      ...countEval.violations,
-      ...ratchetEval.violations,
-      ...exempt.map((violation) => ({ ...violation, status: 'new' })),
-    ],
-    tightened: [...countEval.tightened, ...ratchetEval.tightened],
-    removed: [...countEval.removed, ...ratchetEval.removed],
-    knownCount: countEval.knownCount + ratchetEval.knownCount,
-    newCount: countEval.newCount + ratchetEval.newCount + exempt.length,
-  }
-
-  const nextEntries = { ...scopedEntries.rest, ...countEval.nextEntries }
-  const nextRatchets = { ...scopedRatchets.rest, ...ratchetEval.nextRatchets }
+  const { evaluation, nextEntries, nextRatchets } = judgeViolations({
+    counted,
+    exempt,
+    waived,
+    effective,
+    scopedEntries,
+    scopedRatchets,
+  })
   const baselineChanged =
     !sameEntries(baseline.entries, nextEntries) || !sameEntries(baseline.ratchets, nextRatchets)
   const baselineWritten = baselineChanged && cfg.baseline.autoTighten
@@ -331,6 +397,7 @@ function evaluateRun({ root, cfg, scope, violations, workspace }) {
     scopedViolations,
     exitCode: failures.length > 0 ? 1 : 0,
     baseline: { entries: baseline.entries, ratchets: baseline.ratchets },
+    waivers,
     baselineStatus: {
       written: baselineWritten,
       changed: baselineChanged,

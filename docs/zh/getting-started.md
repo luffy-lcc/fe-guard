@@ -231,8 +231,12 @@ npx fe-guard baseline --show --all # 文件多时展开全部
 npx fe-guard baseline --verify    # 对比 merge-base，baseline 未登记的放宽直接失败
 npx fe-guard baseline --verify --base origin/main  # 显式指定基线
 
-npx fe-guard doctor               # 看当前档位、每项覆盖、跳过、上次耗时、baseline 规模
-npx fe-guard doctor --profile fast --json # 同样内容，机器可读（含 emptyChecks）
+npx fe-guard doctor               # 看当前档位、每项覆盖、跳过、上次耗时、baseline 规模、账本缺口
+npx fe-guard doctor --profile fast --json # 同样内容，机器可读（含 emptyChecks / baselineGaps）
+
+npx fe-guard waiver               # 列出有期限豁免：规则、文件、到期日、理由
+npx fe-guard waiver --prune       # 删除已过期的豁免条目
+npx fe-guard waiver --revoke W1   # 提前结束某条豁免
 
 npx fe-guard check                # 全量检查（默认档位 full，只逐条展示新增）
 npx fe-guard check --full         # 明确跑全档（等价于 --profile full）

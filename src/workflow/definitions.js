@@ -91,8 +91,31 @@ export const TOOL_DEFINITIONS = [
   },
   {
     name: 'task_gate',
-    description: '执行真实门禁检查（复用 fe-guard check），把结果写入证据。只有通过且验收条件都有证据才会进入 deliver。',
-    inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+    description:
+      '执行真实门禁检查并写入证据；通过且验收条件都有证据才进入 deliver。可用 waivers 登记有期限豁免。',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        waivers: {
+          type: 'array',
+          maxItems: 5,
+          description:
+            '有期限豁免：必须给 file + reason；days 默认 14、上限 30；默认只允许 metrics/file-lines。登记后本轮及之后生效，过期自动恢复拦截。',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              ruleId: { type: 'string', description: '默认 metrics/file-lines；必须在配置白名单内' },
+              file: { type: 'string', description: '仓库相对路径，且当前确实超过阈值' },
+              reason: { type: 'string', description: '为什么保留、计划何时拆分（至少 10 个字）' },
+              days: { type: 'number', description: '有效期天数，默认 14，上限 30' },
+            },
+            required: ['file', 'reason'],
+          },
+        },
+      },
+    },
   },
   {
     name: 'task_status',

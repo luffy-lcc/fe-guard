@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { adapterOfRule, checkEnabled, isBaselineExempt, loadConfig } from '../config.js'
 import { activeChecks } from '../runners/index.js'
@@ -27,6 +28,7 @@ import {
   loadBaselineView,
   planUpdate,
 } from './baseline-shared.js'
+import { activeWaivers, expiredWaivers, loadWaivers, today } from '../waivers.js'
 
 /**
  * baseline 子命令：
@@ -315,6 +317,7 @@ async function trendBaseline({ root, config, baselinePath, json, limit, packageN
 }
 
 async function verifyBaseline({ root, config, baselinePath, json, base, packageName }) {
+  const waiverCheck = verifyWaivers({ root, config })
   if (config.baseline.strategy !== 'package') {
     if (packageName !== undefined) packageLayout({ root, config, selector: packageName })
     const view = loadBaselineView(baselinePath)
@@ -325,12 +328,14 @@ async function verifyBaseline({ root, config, baselinePath, json, base, packageN
     const baselineRef = await resolveBase(root, base)
     const { raw } = await readBaseRaw({ root, rel, baselineRef })
     const comparison = compareWithBase(raw ?? { entries: {}, ratchets: {} }, view.baseline)
+    const ok = comparison.unapproved.length === 0 && waiverCheck.ok
     if (json) {
-      console.log(JSON.stringify({ ok: comparison.unapproved.length === 0, base: baselineRef, ...comparison }, null, 2))
-      return comparison.unapproved.length === 0 ? 0 : 1
+      console.log(JSON.stringify({ ok, base: baselineRef, ...comparison, waivers: waiverCheck }, null, 2))
+      return ok ? 0 : 1
     }
     printVerifyResult({ rel, baselineRef, comparison })
-    return comparison.unapproved.length === 0 ? 0 : 1
+    printWaiverVerify(waiverCheck)
+    return ok ? 0 : 1
   }
 
   const layout = packageLayout({ root, config, selector: packageName })
@@ -368,7 +373,7 @@ async function verifyBaseline({ root, config, baselinePath, json, base, packageN
     })
   }
 
-  const ok = results.every((item) => !item.deleted && item.comparison.unapproved.length === 0)
+  const ok = results.every((item) => !item.deleted && item.comparison.unapproved.length === 0) && waiverCheck.ok
   if (json) {
     const ledgers = results.map(({ package: name, path: rel, exists, deleted, comparison }) => ({
       package: name,
@@ -377,19 +382,66 @@ async function verifyBaseline({ root, config, baselinePath, json, base, packageN
       deleted,
       comparison,
     }))
-    console.log(JSON.stringify({ ok, mode: 'package', base: baselineRef, ledgers }, null, 2))
+    console.log(JSON.stringify({ ok, mode: 'package', base: baselineRef, ledgers, waivers: waiverCheck }, null, 2))
     return ok ? 0 : 1
   }
   if (results.length === 0) {
     console.log('没有任何 package 账本可校验。')
-    return 0
+    printWaiverVerify(waiverCheck)
+    return waiverCheck.ok ? 0 : 1
   }
   results.forEach((item, index) => {
     console.log(`== ${item.label} (${item.path}) ==`)
     printVerifyResult({ rel: item.path, baselineRef, comparison: item.comparison, deleted: item.deleted })
     if (index < results.length - 1) console.log('')
   })
+  printWaiverVerify(waiverCheck)
   return ok ? 0 : 1
+}
+
+/** 豁免校验：结构、规则白名单、理由长度、是否过期。过期 = 债务到期，CI 不能继续放行。 */
+function verifyWaivers({ root, config }) {
+  const rel = config.waivers?.path ?? 'fe-guard.waivers.json'
+  if (config.waivers?.enabled === false) {
+    return { path: rel, enabled: false, exists: false, ok: true, active: 0, expired: 0, problems: [] }
+  }
+  const file = path.join(root, rel)
+  if (!existsSync(file)) {
+    return { path: rel, enabled: true, exists: false, ok: true, active: 0, expired: 0, problems: [] }
+  }
+  let data
+  try {
+    data = loadWaivers(file)
+  } catch (error) {
+    return { path: rel, enabled: true, exists: true, ok: false, active: 0, expired: 0, problems: [error.message] }
+  }
+  const date = today()
+  const rules = config.waivers?.rules ?? ['metrics/file-lines']
+  const problems = []
+  for (const entry of data.waivers) {
+    if (!rules.includes(entry.ruleId)) problems.push(`${entry.id}: 规则 ${entry.ruleId} 不在 waivers.rules 白名单`)
+    if (entry.expiresAt < date) problems.push(`${entry.id}: 已于 ${entry.expiresAt} 过期（先修复，或重新登记）`)
+    if (entry.reason.trim().length < 10) problems.push(`${entry.id}: reason 少于 10 个字`)
+  }
+  return {
+    path: rel,
+    enabled: true,
+    exists: true,
+    ok: problems.length === 0,
+    active: activeWaivers(data, date).length,
+    expired: expiredWaivers(data, date).length,
+    problems,
+  }
+}
+
+function printWaiverVerify(check) {
+  if (!check.enabled) return
+  if (!check.exists) {
+    console.log(`\n豁免校验: 无豁免账本（${check.path}）`)
+    return
+  }
+  console.log(`\n豁免校验: ${check.active} 条生效 / ${check.expired} 条过期`)
+  check.problems.forEach((problem) => console.log(`  ! ${problem}`))
 }
 
 /** 把根账本里属于 workspace package 的条目拆到各自账本；冲突时不写任何文件。 */

@@ -94,6 +94,13 @@
   },
   "report": { "path": ".fe-guard/report.json" },
   "feedback": { "path": ".fe-guard/false-positives.jsonl" },
+  "waivers": {
+    "enabled": true,
+    "path": "fe-guard.waivers.json",
+    "rules": ["metrics/file-lines"],
+    "defaultDays": 14,
+    "maxDays": 30
+  },
   "diff": { "base": "HEAD" },
   "workflow": {
     "enabled": true,
@@ -140,6 +147,9 @@
 | `baseline.packageFile` | package 模式下每个 package 的账本文件名，相对**该 package 目录**（默认 `fe-guard.baseline.json`，即 `apps/web/fe-guard.baseline.json`）。禁止绝对路径与 `..`；请放在被跟踪的目录里——放在 gitignore 路径下账本不会提交 |
 | `baseline.autoTighten` | 默认 `true`：`check` 通过时把修掉的存量写回 baseline（条数和数值两本账都会收紧）。只读环境设为 `false` |
 | `feedback.path` | 误报记录（JSONL）的落盘路径。只追加、可审计，不会被 `check` 读取成忽略名单 |
+| `waivers.enabled` / `path` | 有期限豁免账本的开关与路径（默认 `fe-guard.waivers.json`，随 PR 提交）。关闭后任何豁免都不生效 |
+| `waivers.rules` | 允许豁免的规则（默认只有 `metrics/file-lines`）。白名单越窄越好 |
+| `waivers.defaultDays` / `maxDays` | 默认与最长有效期（14 / 30 天）。过期自动恢复拦截，`baseline --verify` 也会拒绝 |
 | `report.path` | 报告文件路径 |
 | `diff.base` | `--diff-only` 与大 diff 统计的比较基准，可改成 `origin/main` 之类 |
 | `workflow.preflight` | `{ command, timeoutMs }` 或 `{ steps, timeoutMs }` 环境预检。`command` 与 `steps` 二选一；为空（默认）= 关闭。多步按顺序执行、失败即停，错误指出具体步骤；失败会让 `task_start` 不创建任务、`task_gate` 报「本次检查未执行」——不产证据、条件不被覆盖 |

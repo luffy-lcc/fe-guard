@@ -5,6 +5,7 @@ import { isNotExecutedRule } from './not-executed.js'
 import { DEFAULT_PROFILE, isProfileName, PROFILE_NAMES } from './profiles.js'
 import { normalizeWorkflow } from './workflow/settings.js'
 import { normalizeBaselinePackageFile, normalizeBaselineStrategy } from './baseline-packages.js'
+import { normalizeWaiversConfig } from './waivers.js'
 
 export const CONFIG_FILE = 'fe-guard.config.json'
 export const CONFIG_SCHEMA_VERSION = 1
@@ -42,6 +43,14 @@ export function defaultConfig() {
     },
     feedback: {
       path: '.fe-guard/false-positives.jsonl',
+    },
+    // 有期限豁免：默认只允许文件行数一条规则，过期自动恢复拦截。
+    waivers: {
+      enabled: true,
+      path: 'fe-guard.waivers.json',
+      rules: ['metrics/file-lines'],
+      defaultDays: 14,
+      maxDays: 30,
     },
     report: {
       path: '.fe-guard/report.json',
@@ -203,6 +212,7 @@ export function normalizeConfig(raw, source = CONFIG_FILE) {
       autoTighten: raw.baseline?.autoTighten !== false,
     },
     feedback: { path: raw.feedback?.path ?? '.fe-guard/false-positives.jsonl' },
+    waivers: normalizeWaiversConfig(raw.waivers, source),
     report: { path: raw.report?.path ?? '.fe-guard/report.json' },
     diff: { base: raw.diff?.base ?? 'HEAD' },
     workflow: normalizeWorkflow(raw.workflow, source),

@@ -20,6 +20,7 @@ export function buildReport({
   checkStatus,
   staged,
   profile,
+  waivers,
 }) {
   // 按配置里的 level 归一化后再统计，避免"已降级为 warn 但仍显示 error"的误导。
   const violations = (evaluation?.violations ?? []).map((violation) => ({
@@ -34,6 +35,7 @@ export function buildReport({
     newWarnings: violations.filter((v) => v.status === 'new' && v.severity === 'warn').length,
     tightened: evaluation?.tightened.length ?? 0,
     removed: evaluation?.removed.length ?? 0,
+    waived: evaluation?.waivedCount ?? 0,
   }
 
   return {
@@ -69,9 +71,17 @@ export function buildReport({
       status: violation.status,
       ...(typeof violation.value === 'number' ? { value: violation.value } : {}),
       ...(violation.allowed !== undefined ? { allowed: violation.allowed } : {}),
+      ...(violation.waiver ? { waiver: violation.waiver } : {}),
       message: violation.message,
       fix: violation.fix,
     })),
+    waivers: waivers ?? {
+      path: config.waivers?.path ?? 'fe-guard.waivers.json',
+      active: 0,
+      expired: 0,
+      used: [],
+      expiredItems: [],
+    },
     baseline: {
       path: config.baseline.path,
       strategy: config.baseline.strategy,
@@ -159,7 +169,8 @@ function violationLines(report, showKnown) {
   const knownHint = report.scope ? '' : '，默认不逐条展示；--all 看全部，fe-guard baseline --show 按文件看'
   lines.push(
     `存量违规 ${report.summary.known} 条（baseline 允许${scopeNote}${report.summary.known > 0 ? knownHint : ''}），` +
-      `新增 ${report.summary.new} 条（error ${report.summary.newErrors} / warn ${report.summary.newWarnings}）`,
+      `新增 ${report.summary.new} 条（error ${report.summary.newErrors} / warn ${report.summary.newWarnings}）` +
+      (report.summary.waived > 0 ? `，豁免 ${report.summary.waived} 条` : ''),
   )
 
   const fresh = report.violations.filter((violation) => violation.status === 'new')
@@ -169,6 +180,18 @@ function violationLines(report, showKnown) {
     if (violation.fix) lines.push(`        fix: ${violation.fix}`)
   })
   if (fresh.length > MAX_LISTED) lines.push(`  ...还有 ${fresh.length - MAX_LISTED} 条新增违规，见报告文件`)
+
+  const waived = report.violations.filter((violation) => violation.status === 'waived')
+  waived.slice(0, MAX_LISTED).forEach((violation) => {
+    lines.push(
+      `  [waived] ${where(violation)}  ${violation.ruleId} 豁免至 ${violation.waiver?.expiresAt ?? '?'}` +
+        `（${short(violation.waiver?.reason)}）`,
+    )
+  })
+  if (waived.length > MAX_LISTED) lines.push(`  ...还有 ${waived.length - MAX_LISTED} 条豁免，见报告文件`)
+  if ((report.waivers?.expired ?? 0) > 0) {
+    lines.push(`  豁免已过期 ${report.waivers.expired} 条：请修复或重新登记（npx fe-guard waiver 查看）`)
+  }
 
   if (showKnown && report.summary.known > 0) {
     const known = report.violations.filter((violation) => violation.status === 'known')
@@ -224,7 +247,33 @@ function baselineLines(report, { baselineChanged, baselineWritten }) {
     lines.push('第一次接入：上面这些都是存量问题，不是这次改坏的。')
     lines.push('  下一步: npx fe-guard baseline   # 记入账本；之后默认只展示新增')
   }
+  if (!baselineEmpty) lines.push(...valueHints(report))
   return lines
+}
+
+/** 指标型新增违规的可执行提示：补账本 / 显式放宽 / 有期限豁免，三选一。 */
+function valueHints(report) {
+  const fresh = report.violations.filter(
+    (violation) => violation.status === 'new' && typeof violation.value === 'number',
+  )
+  if (fresh.length === 0) return []
+  const ratchets = report.baseline.ratchets ?? {}
+  const missing = fresh.filter((violation) => !Object.prototype.hasOwnProperty.call(ratchets, `${violation.file}::${violation.ruleId}`))
+  const worse = fresh.length - missing.length
+  const lines = ['']
+  if (missing.length > 0) {
+    lines.push(`  存量补记: npx fe-guard baseline   # ${missing.length} 个文件超标但未入账，记入后只拦新增`)
+  }
+  if (worse > 0) {
+    lines.push(`  确认放宽: npx fe-guard baseline --widen   # ${worse} 个文件比账本更差，需在 PR/交付说明写理由`)
+  }
+  lines.push('  暂时保留: 调用 task_gate 并传 waivers（需理由 + 到期日，默认 14 天）')
+  return lines
+}
+
+function short(text, max = 40) {
+  const value = String(text ?? '').trim()
+  return value.length > max ? `${value.slice(0, max)}…` : value
 }
 
 function where(violation) {

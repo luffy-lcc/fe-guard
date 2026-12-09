@@ -20,6 +20,9 @@
 **我想接受一批新欠债**
 `npx fe-guard baseline --widen`，它会逐条列出将要放宽的 `(文件, 规则)`。不要日常使用。
 
+**某个文件确实暂时拆不动，又不想放宽账本**
+用有期限豁免：`task_gate` 传 `waivers: [{ file, reason, days }]`，或直接编辑 `fe-guard.waivers.json`。豁免不进入 baseline，到期后自动恢复拦截；`npx fe-guard waiver` 查看，`--prune` 清过期，`--revoke <id>` 提前结束。理由至少 10 个字，默认 14 天、最多 30 天，详情见 [豁免](workflow.md#有期限豁免waivers)。
+
 **monorepo 怎么按 package 记 baseline？**
 配置 `"baseline": { "strategy": "package", "packageFile": "fe-guard.baseline.json" }`。根级文件仍留在 `baseline.path`，每个 package 写到 `<package>/<packageFile>`。老仓库先用 `npx fe-guard baseline --migrate-packages --dry-run` 预览，再执行 `--migrate-packages` 并提交结果；如果 `strategy` 还是 `root`，之后改成 `package`。root 模式仍是默认，行为不变。详见 [monorepo：package 级账本](baseline.md)。
 

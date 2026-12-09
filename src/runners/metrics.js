@@ -8,7 +8,7 @@ export const id = 'metrics'
 const round = (value) => Math.round(value * 1000) / 1000
 
 /** 最长目录前缀匹配 overrides：与 workspace 识别解耦，monorepo / 单仓库都可用。 */
-function resolveFor(file, check) {
+export function resolveFor(file, check) {
   const overrides = check.overrides ?? {}
   let best = null
   for (const prefix of Object.keys(overrides)) {

@@ -77,6 +77,8 @@ So to "accept new debt" you must explicitly run `npx fe-guard baseline --widen`,
 
 `diff-size` is the only check that **does not participate in the baseline**: a large diff is "an event of this change", not historical debt — recording it would permanently disable the gate. It only looks at the current change, and `check` never writes it into the ledger.
 
+For an over-limit file that genuinely cannot be split yet, don't `--widen` it permanently and don't leave it unrecorded: register a time-boxed waiver (`metrics/file-lines`). It never enters the ratchet, blocks again on expiry, and `baseline --verify` rejects expired or unexplained entries. See [time-boxed waivers](workflow.md#time-boxed-waivers).
+
 Why not record line numbers? Lines drift with formatting and inserted code, producing lots of false failures. We chose "same file + same rule" counting instead: low enough maintenance cost to block the vast majority of new violations. The trade-offs are documented in [known limitations](limitations.md).
 
 ## monorepo: per-package ledgers

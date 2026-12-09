@@ -94,6 +94,13 @@ Configuration is JSON, not YAML: zero dependencies (no hand-written YAML-subset 
   },
   "report": { "path": ".fe-guard/report.json" },
   "feedback": { "path": ".fe-guard/false-positives.jsonl" },
+  "waivers": {
+    "enabled": true,
+    "path": "fe-guard.waivers.json",
+    "rules": ["metrics/file-lines"],
+    "defaultDays": 14,
+    "maxDays": 30
+  },
   "diff": { "base": "HEAD" },
   "workflow": {
     "enabled": true,
@@ -140,6 +147,9 @@ Configuration is JSON, not YAML: zero dependencies (no hand-written YAML-subset 
 | `baseline.packageFile` | Ledger filename used by package mode, relative to **each package directory** (default `fe-guard.baseline.json`, so `apps/web/fe-guard.baseline.json`). Absolute paths and `..` are rejected. Keep it inside a tracked directory — a ledger under a gitignored path won't be committed |
 | `baseline.autoTighten` | Default `true`: when `check` passes, fixed legacy violations are written back to the baseline (both the count and metric ledgers tighten). Set `false` in read-only environments |
 | `feedback.path` | Output path for false-positive records (JSONL). Append-only and auditable; `check` never reads it as an ignore list |
+| `waivers.enabled` / `path` | Time-boxed waiver ledger switch and file (default `fe-guard.waivers.json`, committed with the PR). Disabled means no waiver is honored |
+| `waivers.rules` | Rules a waiver may cover (default only `metrics/file-lines`). Keep the allowlist narrow |
+| `waivers.defaultDays` / `maxDays` | Default and maximum validity in days (14 / 30). Expired waivers block again automatically, and `baseline --verify` rejects them |
 | `report.path` | Report file path |
 | `diff.base` | Comparison base for `--diff-only` and large-diff counting; can be changed to e.g. `origin/main` |
 | `workflow.preflight` | `{ command, timeoutMs }` or `{ steps, timeoutMs }` environment preflight. `command` and `steps` are mutually exclusive; empty (default) = off. Steps run in order and stop at the first failure, reported by name; a failure makes `task_start` create no task and makes `task_gate` report "this check was not executed" — no evidence, criteria not covered |

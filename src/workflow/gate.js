@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { stageLevel } from '../config.js'
 import { runCheckCore } from '../check-core.js'
+import { walkSourceFiles } from '../utils.js'
+import { countLines } from '../metrics.js'
+import { resolveFor } from '../runners/metrics.js'
+import { loadWaivers, proposeWaiver, saveWaivers, today, upsertWaiver } from '../waivers.js'
 import {
   appendEvent,
   completion,
@@ -68,12 +74,75 @@ async function collectOutcome({ root, config, state }) {
 /** 门禁前提校验：参数、任务阶段、计划强制项；不满足时直接拒绝。 */
 function assertGateReady({ config, state, args }) {
   for (const key of Object.keys(args)) {
-    throw new ToolError(`task_gate 不接受参数 "${key}"。允许的参数：无`)
+    if (key === 'waivers') continue
+    throw new ToolError(`task_gate 不接受参数 "${key}"。允许的参数：waivers`)
   }
   if (!state.taskId) throw new ToolError('还没有任务。先调用 task_start')
   if (state.delivered) throw new ToolError('当前任务已交付。新的需求请先调用 task_start（旧任务会自动归档）。')
   if (!state.plan && stageLevel(config, 'plan') === 'enforce') {
     throw new ToolError('必须先写计划（task_plan）才能执行门禁；不允许跳过计划阶段。')
+  }
+}
+
+/**
+ * 豁免登记：先全部校验，再一次性落盘；任何一条不合法都不写文件，避免半成品账本。
+ * “是否真的超限”用当前工作区实测，防止给还没超限的文件提前占位。
+ */
+function recordWaivers({ root, config, data, waivers }) {
+  if (!Array.isArray(waivers) || waivers.length === 0) {
+    throw new ToolError('task_gate 的 waivers 必须是非空数组（最多 5 条）')
+  }
+  if (waivers.length > 5) throw new ToolError('一次最多登记 5 条豁免，请合并或分批')
+
+  const date = today()
+  const proposals = waivers.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new ToolError('每条豁免必须是 { ruleId?, file, reason, days? } 对象')
+    }
+    for (const key of Object.keys(item)) {
+      if (!['ruleId', 'file', 'reason', 'days'].includes(key)) {
+        throw new ToolError(`豁免里不支持的字段 "${key}"，可用：ruleId / file / reason / days`)
+      }
+    }
+    return proposeWaiver(item, { root, config, date })
+  })
+
+  assertOverLimit({ root, config, proposals })
+
+  const file = path.join(root, config.waivers?.path ?? 'fe-guard.waivers.json')
+  let state = loadWaivers(file)
+  const recorded = []
+  for (const proposal of proposals) {
+    const { data: next, waiver, renewed } = upsertWaiver(state, proposal, { date })
+    state = next
+    recorded.push({ ...waiver, renewed })
+  }
+  saveWaivers(file, state)
+  appendEvent(data, 'waiver.recorded', { date, waivers: recorded })
+  saveTask(root, data)
+  return { path: config.waivers?.path ?? 'fe-guard.waivers.json', recorded }
+}
+
+/** 豁免只能登记“当前确实超过阈值”的文件：跑一次 metrics 的文件行数，不做完整检查。 */
+function assertOverLimit({ root, config, proposals }) {
+  const metrics = config.checks?.metrics
+  if (!metrics?.enabled) throw new ToolError('metrics 检查未启用，登记文件行数豁免没有意义')
+  const lengths = new Map()
+  for (const file of walkSourceFiles(root, { roots: metrics.roots, extensions: metrics.extensions })) {
+    try {
+      lengths.set(file, countLines(readFileSync(path.join(root, file), 'utf8')))
+    } catch {
+      // 读不到的文件不参与判断；真正的检查会在门禁里报“未执行”。
+    }
+  }
+  for (const proposal of proposals) {
+    if (proposal.ruleId !== 'metrics/file-lines') continue
+    const lines = lengths.get(proposal.file)
+    if (lines === undefined) throw new ToolError(`文件不在 metrics 扫描结果里：${proposal.file}`)
+    const threshold = resolveFor(proposal.file, metrics).maxFileLines
+    if (lines <= threshold) {
+      throw new ToolError(`${proposal.file} 当前 ${lines} 行，未超过阈值 ${threshold}，不能登记豁免`)
+    }
   }
 }
 
@@ -119,6 +188,11 @@ function buildBlockers({
       .forEach((violation) => {
         blockers.push(`${violation.ruleId} @ ${violation.file}${violation.line ? `:${violation.line}` : ''}`)
       })
+    if (report.violations.some((v) => v.ruleId === 'metrics/file-lines' && v.status === 'new')) {
+      blockers.push(
+        '文件行数类问题：存量补记用 npx fe-guard baseline；确认保留则再次调用 task_gate 传 waivers（理由+到期日）；否则按职责拆分',
+      )
+    }
   }
   blockers.push(...testBlockers(tests))
   blockers.push(...manualEvidenceBlockers(manual).slice(0, 2))
@@ -208,6 +282,8 @@ export async function taskGate({ root, config, args }) {
   const state = reduce(data.events)
   assertGateReady({ config, state, args })
 
+  const waiverRecord = args.waivers ? recordWaivers({ root, config, data, waivers: args.waivers }) : null
+
   // 环境预检：失败 = 本次检查未执行。只追加审计事件，绝不产出可入账的证据。
   const preflight = await runPreflight({ root, config })
   if (!preflight.ok) {
@@ -292,6 +368,8 @@ export async function taskGate({ root, config, args }) {
     completion: finalCompletion,
     preflight,
     visualDiff,
+    ...(report.waivers ? { waived: report.summary.waived, waivers: report.waivers.used } : {}),
+    ...(waiverRecord ? { recordedWaivers: waiverRecord.recorded, waiverLedger: waiverRecord.path } : {}),
     ...(trend ? { trend } : {}),
     lessonRequired: lessonMissing,
     distill: distillation,

@@ -269,6 +269,37 @@ If the previous gate failed and this run still introduces new violations, a regr
 - Records are appended to `.fe-guard/lessons.jsonl`; the event stream remains the source of truth.
 - `workflow.distill` controls enforcement: `enforce` (default) blocks delivery until a lesson is recorded after the last failed gate; `warn` allows delivery but marks it `degraded`; `off` disables the requirement.
 
+## Time-boxed waivers
+
+Record existing debt with `npx fe-guard baseline` (tighten-only). For a file that genuinely **cannot be split right now**, register a time-boxed waiver:
+
+```json
+{
+  "version": 1,
+  "waivers": [
+    {
+      "id": "W1",
+      "ruleId": "metrics/file-lines",
+      "file": "src/views/InstancesView.vue",
+      "reason": "Aggregated view; splitting depends on a shared form component that is not extracted yet. Planned for next iteration.",
+      "createdAt": "2026-12-08",
+      "updatedAt": "2026-12-08",
+      "expiresAt": "2026-12-22",
+      "createdBy": "ai"
+    }
+  ]
+}
+```
+
+- **Entry point**: optional `waivers: [{ file, reason, days? }]` on `task_gate`. The model must state why the file stays and when it will be split; `days` defaults to 14 and is capped at 30.
+- **Only for files actually over the limit**: the gate measures current line counts; a file below the threshold is rejected, so waivers cannot be pre-booked.
+- **Never written to baseline**: matched violations get `status: "waived"` and do not create a ratchet entry; blocking resumes automatically on expiry.
+- **Least privilege**: only `metrics/file-lines` is allowed by default (`waivers.rules`), and reports plus `task_status` always list active waivers.
+- **Human review**: `fe-guard.waivers.json` is committed and reviewed with the PR. `npx fe-guard waiver` lists entries, `--prune` removes expired ones, `--revoke <id>` ends one early.
+- **CI audit**: `baseline --verify` fails on expired waivers, missing reasons, or rules outside the allowlist.
+
+Difference from `baseline --widen`: `--widen` raises the debt limit permanently and is recorded in `widenLog`; a waiver is time-boxed and never becomes part of the ledger.
+
 ## Effect stats: task stats
 
 ```bash
@@ -333,7 +364,7 @@ When the gate passes on the first try, `implement` jumps straight to `deliver`; 
 | --- | --- |
 | `AGENTS.md` managed snippet (always resident) | ~591 tokens, capped at 600; `init` validates it |
 | A single tool return | 200–600 bytes of JSON (the gate is the longest, with blockers); `ui_lookup` is usually under 300 bytes |
-| `tools/list` (fetched once at IDE startup) | ~2.9 KB (8 tools) |
+| `tools/list` (fetched once at IDE startup) | ~5 KB of JSON (8 tools; `task_gate` includes the waivers schema) |
 
 For comparison: the same workflow written as natural-language rules typically costs 800–1500 resident tokens and is not executable. Here the resident cost is squeezed to 591 tokens, with the decision logic inside the tools.
 

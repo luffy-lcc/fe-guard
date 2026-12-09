@@ -4,6 +4,27 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0]
+
+### Added
+
+- **Time-boxed waivers** (`fe-guard.waivers.json`): `task_gate` accepts an optional
+  `waivers: [{ ruleId?, file, reason, days? }]` array for files that genuinely cannot be split
+  yet. Every entry must state why and when it expires (14 days by default, 30 max). Waived
+  violations are reported as `waived`, never enter the baseline ratchet, and block again on expiry.
+- **`fe-guard waiver`**: list active / expired entries, `--prune` removes expired ones,
+  `--revoke <id>` ends a waiver early. The ledger is committed and reviewed with the PR.
+- **`doctor` baseline gap audit**: lists source files over `metrics.maxFileLines` that are missing
+  from the ledger (or already worse), with the exact next command.
+- **Actionable hints after a failed check / gate** for value-based rules: `fe-guard baseline`
+  (backfill existing debt), `--widen` (intentional relaxation), or `waivers` (keep with a due date).
+
+### Changed
+
+- `baseline --verify` also validates the waiver ledger: expired entries, missing reasons, or rules
+  outside `waivers.rules` fail the check.
+- Tests: `npm test` passes 201 (191 existing + 5 waiver unit + 5 v7 integration).
+
 ## [0.6.0]
 
 ### Added
